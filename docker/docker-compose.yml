@@ -1,0 +1,45 @@
+version: '3.8'
+name: indextts2
+services:
+  indextts2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        - APT_PROXY=${APT_PROXY:-}
+        - APT_MIRROR=${APT_MIRROR:-}
+        - GIT_PROXY=${GIT_PROXY:-}
+        - GITHUB_URL=${GITHUB_URL:-https://github.com/index-tts/index-tts.git}
+        - PIP_PROXY=${PIP_PROXY:-}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-}
+        - UV_PROXY=${UV_PROXY:-}
+        - UV_INDEX_URL=${UV_INDEX_URL:-}
+        - TZ=${TZ:-Asia/Shanghai}
+    image: indextts2:latest
+    container_name: indextts2-webui
+    ports:
+      - "7860:7860"
+    volumes:
+      - ./volumes/checkpoints:/app/checkpoints
+      - ./volumes/cache:/app/cache
+      - ./volumes/outputs:/app/outputs
+      - ./volumes/prompts:/app/prompts
+      - ./volumes/venv:/app/.venv
+    environment:
+        - TZ=${TZ:-UTC}
+        - UV_PROXY=${UV_PROXY:-}
+        - UV_INDEX_URL=${UV_INDEX_URL:-}
+        - HF_PROXY=${HF_PROXY:-}
+        - HF_ENDPOINT=${HF_ENDPOINT:-}
+        - HF_HOME=/app/cache
+        - PYTHONPATH=/app
+        - NVIDIA_VISIBLE_DEVICES=all
+    command: uv run webui.py --host 0.0.0.0 --port 7860
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: no
