@@ -1,4 +1,3 @@
-version: '3.8'
 name: indextts2
 services:
   indextts2:
@@ -8,31 +7,32 @@ services:
       args:
         - APT_PROXY=${APT_PROXY:-}
         - APT_MIRROR=${APT_MIRROR:-}
-        - GIT_PROXY=${GIT_PROXY:-}
-        - GITHUB_URL=${GITHUB_URL:-https://github.com/index-tts/index-tts.git}
         - PIP_PROXY=${PIP_PROXY:-}
         - PIP_INDEX_URL=${PIP_INDEX_URL:-}
-        - UV_PROXY=${UV_PROXY:-}
-        - UV_INDEX_URL=${UV_INDEX_URL:-}
         - TZ=${TZ:-Asia/Shanghai}
     image: indextts2:latest
     container_name: indextts2-webui
     ports:
       - "7860:7860"
     volumes:
-      - ./volumes/checkpoints:/app/checkpoints
-      - ./volumes/cache:/app/cache
-      - ./volumes/outputs:/app/outputs
-      - ./volumes/prompts:/app/prompts
-      - ./volumes/venv:/app/.venv
+      # 数据卷：代码/依赖/模型/缓存/输出都在 /root 下
+      - ./volumes/root:/root
     environment:
         - TZ=${TZ:-UTC}
+        # 代理与镜像源
         - UV_PROXY=${UV_PROXY:-}
         - UV_INDEX_URL=${UV_INDEX_URL:-}
-        - HF_PROXY=${HF_PROXY:-}
-        - HF_ENDPOINT=${HF_ENDPOINT:-}
-        - HF_HOME=/app/cache
-        - PYTHONPATH=/app
+        - GIT_PROXY=${GIT_PROXY:-}
+        - MS_PROXY=${MS_PROXY:-}
+        - SVC_PROXY=${SVC_PROXY:-}
+        - HF_HOME=/root/cache
+        # 沙箱参数：仓库/版本/模型
+        # ITTS_UPDATE=1 更新代码和依赖；ITTS_REBUILD=1 删源码重来
+        - ITTS_REPO=${GITHUB_URL:-https://github.com/index-tts/index-tts.git}
+        - ITTS_REF=${ITTS_REF:-v2.5.0}
+        - ITTS_MODEL=${ITTS_MODEL:-IndexTeam/IndexTTS-2.5}
+        - ITTS_UPDATE=${ITTS_UPDATE:-0}
+        - ITTS_REBUILD=${ITTS_REBUILD:-0}
         - NVIDIA_VISIBLE_DEVICES=all
     command: uv run webui.py --host 0.0.0.0 --port 7860
     deploy:

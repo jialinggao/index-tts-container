@@ -1,169 +1,118 @@
 # IndexTTS-Container
 
-为 [index-tts/index-tts](https://github.com/index-tts/index-tts) 项目提供的一键容器化部署方案。
+为 [index-tts/index-tts](https://github.com/index-tts/index-tts) 项目提供的容器化部署方案，当前默认部署 **IndexTTS-2.5**。
 
-## 简介
+采用沙箱式架构：**镜像只提供运行环境，代码、依赖、模型全部在首次启动时现场准备**，并持久化到宿主机目录。
 
-本项目基于 Docker 和 Docker Compose，为 IndexTTS2 提供了开箱即用的容器化部署方案。无需手动配置环境、安装依赖、下载模型，只需一条命令即可启动 IndexTTS2 WebUI。
+## 架构
 
-**IndexTTS2**: A Breakthrough in Emotionally Expressive and Duration-Controlled Auto-Regressive Zero-Shot Text-to-Speech
+```
+┌─ 镜像（版本无关，任何 ITTS_REF 通用）─────────────┐
+│  CUDA 12.8 runtime + git/git-lfs + uv + Python    │
+└──────────────┬────────────────────────────────────┘
+               │ 启动时 entrypoint.sh 按需准备
+┌──────────────▼────────────────────────────────────┐
+│  数据卷 ./volumes/root → /root                     │
+│  ├── src/          源码（git，指定 ITTS_REF）      │
+│  ├── .venv/        Python 依赖（uv sync）          │
+│  ├── checkpoints/  模型权重（ModelScope 下载）      │
+│  ├── cache/        HuggingFace 下载缓存            │
+│  ├── prompts/      参考音频                         │
+│  └── src/outputs/  合成结果与 WebUI 预设            │
+└───────────────────────────────────────────────────┘
+```
 
-## 功能特点
+启动脚本按阶段执行，**全部幂等**：已有则跳过，中断后重启自动续接。
 
-- **一键启动**: `docker compose up` 即可完成全部初始化和启动流程
-- **自动依赖安装**: 容器首次启动时自动使用 `uv sync` 安装 Python 依赖
-- **自动模型下载**: 自动从 HuggingFace 下载 IndexTTS-2 所需的全部模型文件
-- **灵活代理与源配置**: 每个项目（Git / PyPI / HuggingFace）均支持独立配置代理和镜像源，**未配置时默认使用官方源、无代理**
-- **开箱即用**: 默认 `.env` 已内置国内速度较快的镜像源，国内用户可直接使用；如有特殊需求可自行修改
-- **GPU 加速**: 自动检测并使用 NVIDIA GPU 进行推理加速
-- **数据持久化**: 模型、缓存、输出文件通过 volume 挂载，容器重建不丢失数据
-- **依赖幂等**: 已安装的依赖和已下载的模型会自动跳过，重复启动无额外耗时
+| 阶段 | 内容 |
+|------|------|
+| 0 | uv 镜像源配置（标记块方式，可随时换源） |
+| 1 | 源码：`git fetch --depth 1` 指定 tag/分支，LFS 补齐 + 完整性校验 |
+| 2 | 依赖：`uv sync --extra webui`（已装则秒过） |
+| 3 | 主模型：ModelScope 下载到 `src/checkpoints`（增量校验） |
+| 4 | 启动 WebUI；辅助模型（w2v-bert、BigVGAN 等）由程序自动补下 |
 
 ## 环境要求
 
-- Docker 20.10+
-- Docker Compose v2+
-- NVIDIA GPU 及 NVIDIA Container Toolkit（GPU 推理必需）
-
-> 如果你是 Docker 新手，请先阅读 [Docker 使用指南](docs/DOCKER_GUIDE.md)，包含从零开始的完整步骤。
+- Docker 20.10+ / Docker Compose v2+
+- NVIDIA GPU + NVIDIA Container Toolkit（WebUI 默认启用 GPU）
 
 ## 快速开始
 
-### 1. 克隆项目
-
-**GitHub**:
 ```bash
 git clone https://github.com/jialinggao/index-tts-container.git
-```
-
-**Gitee**（国内用户推荐）:
-```bash
-git clone https://gitee.com/jialinggao/index-tts-container.git
-```
-
-进入项目目录：
-```bash
 cd index-tts-container/docker
+docker compose up -d
 ```
 
-### 2. 配置环境变量（可选）
+首次启动需要 clone 代码、安装依赖、下载约 5GB 模型，耗时取决于网速；之后重启各阶段全部跳过，数秒进入服务。
 
-项目默认 `.env` 已内置国内速度较快的镜像源，国内用户可直接开箱使用。如有特殊需求，可编辑 `.env` 文件自行修改：
+浏览器访问 `http://localhost:7860`。
+
+> 国内网络环境：`.env` 已预填可用镜像源（代码走 ghfast.top、PyPI 走 TUNA、模型走 ModelScope），开箱即用。镜像源失效时更换 `.env` 中对应变量即可（GitHub 加速源可换 `gh-proxy.com` 等逐个测试）。
+
+## 配置说明（.env）
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `ITTS_REF` | `v2.5.0` | 代码版本：release tag 或分支名 |
+| `ITTS_MODEL` | `IndexTeam/IndexTTS-2.5` | ModelScope 模型仓库（须与代码版本匹配） |
+| `ITTS_UPDATE` | `0` | 置 `1`：增量更新代码到最新 ref 并同步依赖 |
+| `ITTS_REBUILD` | `0` | 置 `1`：删除源码重来（保留 checkpoints/outputs） |
+| `ITTS_REPO` | 官方仓库 | 可换成 fork 地址 |
+| `GITHUB_URL` | ghfast.top 加速 | 代码克隆源，失效时换 `gh-proxy.com` 等 |
+| `GIT_PROXY` / `UV_PROXY` / `MS_PROXY` / `APT_PROXY` | 空 | 各阶段独立代理，留空=直连 |
+| `APT_MIRROR` / `PIP_INDEX_URL` / `UV_INDEX_URL` | TUNA | 构建期 apt 源 / 运行期 Python 包源 |
+
+## 版本管理
+
+**升级/切换版本**：修改 `.env` 中的 `ITTS_REF` 与 `ITTS_MODEL`（例如回退 2.0：`v2.5.0` → `v2.0.0`，模型改 `IndexTeam/IndexTTS-2`），然后：
 
 ```bash
-# 项目名称
-COMPOSE_PROJECT_NAME=indextts2
-
-# 时区设置
-TZ=Asia/Shanghai
-
-# Git 代理（留空即无代理）
-GIT_PROXY=
-# GitHub 源码地址（留空则使用官方 GitHub）
-GITHUB_URL=https://gh.llkk.cc/https://github.com/index-tts/index-tts
-
-# APT 代理和镜像源（留空即使用官方源）
-APT_PROXY=
-APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu/
-
-# pip 代理和镜像源（pip 只用于安装 uv）
-PIP_PROXY=
-PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-
-# uv 代理和镜像源（用于安装项目依赖）
-UV_PROXY=
-UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-
-# HuggingFace 代理和镜像源（用于下载模型）
-HF_PROXY=
-# HF_ENDPOINT 留空则使用官方源（huggingface.co）
-HF_ENDPOINT=https://hf-mirror.com
+docker compose up -d -e ITTS_UPDATE=1
 ```
 
-> **提示**: 所有代理和镜像源环境变量留空时，均默认使用官方源、无代理。
+跨大版本升级建议新起干净的模型目录（或手动清理 `volumes/root/checkpoints`），避免新旧权重混存。
 
-### 3. 启动服务
-
-```bash
-docker compose up
-```
-
-容器将自动完成以下步骤：
-1. 克隆 IndexTTS 源码
-2. 安装 Python 依赖（`uv sync --extra webui`）
-3. 下载模型文件（`hf download IndexTeam/IndexTTS-2`）
-4. 启动 WebUI 服务
-
-首次启动因需要下载模型，耗时较长（取决于网速）。后续启动会自动跳过已下载的模型和已安装的依赖。
-
-### 4. 访问 WebUI
-
-服务启动后，在浏览器中访问：
-
-```
-http://localhost:7860
-```
-
-## 目录结构
-
-```
-docker/
-├── .env                    # 环境变量配置
-├── docker-compose.yml      # Docker Compose 配置
-├── Dockerfile              # 容器镜像构建文件
-├── entrypoint.sh           # 容器启动入口脚本
-└── volumes/                # 数据持久化目录（自动创建）
-    ├── checkpoints/        # 模型文件
-    ├── cache/              # HuggingFace 缓存
-    ├── outputs/            # 生成的音频文件
-    ├── prompts/            # 参考音频
-    └── venv/               # Python 虚拟环境
-```
-
-## 配置说明
-
-| 环境变量 | 说明 | 默认值（未配置时）|
-|---------|------|--------|
-| `TZ` | 时区 | `Asia/Shanghai` |
-| `GIT_PROXY` | Git 代理 | 无 |
-| `GITHUB_URL` | GitHub 源码地址 | 官方仓库（github.com） |
-| `HF_PROXY` | HuggingFace 代理 | 无 |
-| `HF_ENDPOINT` | HuggingFace 镜像地址 | 官方源（huggingface.co） |
-| `PIP_PROXY` | pip 代理 | 无 |
-| `PIP_INDEX_URL` | pip 镜像源 | 官方源（pypi.org） |
-| `UV_PROXY` | uv 代理 | 无 |
-| `UV_INDEX_URL` | uv 镜像源 | 官方源（pypi.org） |
-| `APT_PROXY` | APT 代理 | 无 |
-| `APT_MIRROR` | APT 镜像源 | 官方源（archive.ubuntu.com） |
-
-> **说明**: 默认 `.env` 文件已预填国内速度较快的镜像源，开箱即用。如需恢复默认行为，将对应变量留空即可使用官方源。
+**完全重来**：删除 `docker/volumes/root` 后 `docker compose up -d`，回到从零初始化。
 
 ## 常见问题
 
-### 容器启动失败
-
-检查 NVIDIA Container Toolkit 是否正确安装：
+<details>
+<summary>GPU 不可用 / 容器启动失败</summary>
 
 ```bash
 docker run --rm --gpus all nvidia/cuda:12.8.2-runtime-ubuntu24.04 nvidia-smi
 ```
 
-### 模型下载速度慢
+能输出 GPU 信息则环境正常，问题在应用层，查看 `docker logs indextts2-webui`。
+</details>
 
-- 编辑 `.env`，设置 `HF_ENDPOINT=https://hf-mirror.com` 使用国内镜像
-- 或配置 `HF_PROXY` 使用代理
+<details>
+<summary>启动时报 <code>no file named pytorch_model.bin</code></summary>
 
-### 如何更新 IndexTTS 代码
+辅助模型下载中途被打断，`src/checkpoints/hf_cache/` 残留了非空但不完整的目录，重启时被误判为已下载。删除对应子目录（如 `w2v-bert-2.0`）再启动即可。
+</details>
 
-删除 volume 中的源码目录后重新构建：
+<details>
+<summary>模型下载慢 / 失败</summary>
+
+主模型走 ModelScope，直连慢可配 `MS_PROXY`；辅助模型优先 ModelScope，个别仓库（如 BigVGAN）无镜像时程序自动回退 hf-mirror.com（代码内置行为，无需配置）。
+</details>
+
+## 批量合成（可选）
+
+仓库提供命令行批量合成脚本，适合一次生成多段文本并按编号保存：
 
 ```bash
-docker compose down
-docker compose build --no-cache
-docker compose up
+python tools/batch_tts.py --prompt 参考音频.wav --text segments.txt --out batch_out
 ```
 
-## 引用
+`segments.txt` 每行一段，输出为 `0001.wav`、`0002.wav`...；已生成的编号自动跳过，中断后重跑即可续接。参数与 WebUI 高级参数对应，可用 `--help` 查看。
+
+## 致谢
+
+- [index-tts/index-tts](https://github.com/index-tts/index-tts) - 原始 TTS 项目
 
 如果本项目对你有帮助，请引用 IndexTTS2 原论文：
 
@@ -175,7 +124,3 @@ docker compose up
   year={2025}
 }
 ```
-
-## 致谢
-
-- [index-tts/index-tts](https://github.com/index-tts/index-tts) - 原始 TTS 项目

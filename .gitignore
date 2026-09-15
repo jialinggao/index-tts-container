@@ -7,11 +7,7 @@
 *.model
 
 # 缓存和虚拟环境
-docker/volumes/cache/hub/
-docker/volumes/venv/
-docker/volumes/checkpoints/
-docker/volumes/outputs/
-docker/volumes/prompts/
+docker/volumes/*
 
 # 忽略所有 LFS 跟踪的大文件
 *.lock
